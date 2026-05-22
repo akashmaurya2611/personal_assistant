@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}Assistant - Offline Assistant{% endblock %}
+
+{% block content %}
+<div class="assistant-container">
+    <h2>Welcome to your Personal Assistant, {{ username }}!</h2>
+    <div class="chat-window">
+        <div id="messages">
+            <div class="message assistant">Hello! I'm ready to assist you.</div>
+        </div>
+        <div class="input-area">
+            <input type="text" id="commandInput" placeholder="Type your command..." autofocus>
+            <button id="sendCommand">Send</button>
+            <button id="voiceCommand">🎤 Voice Command</button>
+        </div>
+    </div>
+</div>
+{% endblock %}

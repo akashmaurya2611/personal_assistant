@@ -1,0 +1,9 @@
+Flask
+Flask-SQLAlchemy
+SpeechRecognition
+sounddevice
+numpy
+scipy
+pyttsx3
+psutil
+pocketsphinx
