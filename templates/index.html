@@ -1,18 +1,35 @@
 {% extends "base.html" %}
 
-{% block title %}Assistant - Offline Assistant{% endblock %}
+{% block title %}Assistant - Personal Assistant{% endblock %}
 
 {% block content %}
 <div class="assistant-container">
-    <h2>Welcome to your Personal Assistant, {{ username }}!</h2>
+    <div class="assistant-header">
+        <h2>Welcome, {{ username }}!</h2>
+        <button type="button" id="clearHistory" class="secondary-btn" title="Clear chat history">Clear Chat</button>
+    </div>
+
+    <div class="quick-commands" aria-label="Suggested commands">
+        <button type="button" class="chip" data-command="help">Help</button>
+        <button type="button" class="chip" data-command="what time is it">Time</button>
+        <button type="button" class="chip" data-command="today's date">Date</button>
+        <button type="button" class="chip" data-command="tell me a joke">Joke</button>
+        <button type="button" class="chip" data-command="battery status">Battery</button>
+        <button type="button" class="chip" data-command="show notes">Notes</button>
+        <button type="button" class="chip" data-command="flip a coin">Coin Flip</button>
+    </div>
+
     <div class="chat-window">
-        <div id="messages">
-            <div class="message assistant">Hello! I'm ready to assist you.</div>
+        <div id="messages" role="log" aria-live="polite">
+            <div class="message assistant">Hello! I'm ready to assist you. Try typing <code>help</code> to see all commands.</div>
+            {% for chat in chat_history %}
+                <div class="message {{ 'user' if chat.role == 'user' else 'assistant' }}">{{ chat.message }}</div>
+            {% endfor %}
         </div>
         <div class="input-area">
-            <input type="text" id="commandInput" placeholder="Type your command..." autofocus>
-            <button id="sendCommand">Send</button>
-            <button id="voiceCommand">🎤 Voice Command</button>
+            <input type="text" id="commandInput" placeholder="Type your command..." maxlength="1000" autofocus>
+            <button type="button" id="sendCommand">Send</button>
+            <button type="button" id="voiceCommand">🎤 Voice</button>
         </div>
     </div>
 </div>

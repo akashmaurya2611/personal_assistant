@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{% block title %}Personal Assistant{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -12,14 +13,17 @@
         {% if session.username %}
             <nav>
                 <span>Welcome, {{ session.username }}!</span>
-                <a href="{{ url_for('logout') }}">Logout</a>
+                <form method="POST" action="{{ url_for('auth.logout') }}" class="logout-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="nav-btn">Logout</button>
+                </form>
             </nav>
         {% endif %}
     </header>
     <main>
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
-                <div class="flashes">
+                <div class="flashes" role="status" aria-live="polite">
                     {% for category, message in messages %}
                         <div class="alert alert-{{ category }}">{{ message }}</div>
                     {% endfor %}
@@ -29,7 +33,7 @@
         {% block content %}{% endblock %}
     </main>
     <footer>
-        <p>Developed By Team Pythoon</p>
+        <p>Developed By Team Python</p>
     </footer>
     <script src="{{ url_for('static', filename='js/script.js') }}"></script>
 </body>

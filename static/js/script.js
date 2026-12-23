@@ -1,108 +1,179 @@
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener("DOMContentLoaded", () => {
+    const commandInput = document.getElementById("commandInput");
+    const sendCommandBtn = document.getElementById("sendCommand");
+    const voiceCommandBtn = document.getElementById("voiceCommand");
+    const clearHistoryBtn = document.getElementById("clearHistory");
+    const messagesDiv = document.getElementById("messages");
+    const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
 
-    const commandInput = document.getElementById('commandInput');
-    const sendCommandBtn = document.getElementById('sendCommand');
-    const voiceCommandBtn = document.getElementById('voiceCommand');
-    const messagesDiv = document.getElementById('messages');
+    if (!commandInput || !sendCommandBtn || !messagesDiv) {
+        return;
+    }
 
-    if (sendCommandBtn && commandInput && messagesDiv) {
-        sendCommandBtn.addEventListener('click', sendCommand);
+    // Scroll existing chat history to the latest message on load.
+    messagesDiv.scrollTop = messagesDiv.scrollHeight;
 
-        commandInput.addEventListener('keypress', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                sendCommand();
-            }
+    function addMessage(text, sender) {
+        const messageElement = document.createElement("div");
+        messageElement.classList.add("message", sender);
+        messageElement.textContent = text;
+        messagesDiv.appendChild(messageElement);
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    async function parseJsonResponse(response) {
+        let data = null;
+        try {
+            data = await response.json();
+        } catch {
+            data = null;
+        }
+
+        if (response.status === 401) {
+            const redirectUrl = data && data.redirect ? data.redirect : "/login";
+            window.location.href = redirectUrl;
+            return null;
+        }
+
+        if (!response.ok) {
+            const message =
+                (data && (data.response || data.error)) ||
+                `HTTP error! Status: ${response.status}`;
+            throw new Error(message);
+        }
+
+        return data;
+    }
+
+    async function postCommand(command) {
+        const headers = {
+            "Content-Type": "application/x-www-form-urlencoded",
+        };
+        if (csrfToken) {
+            headers["X-CSRFToken"] = csrfToken;
+        }
+
+        const response = await fetch("/process", {
+            method: "POST",
+            headers,
+            body: `command=${encodeURIComponent(command)}`,
         });
 
-        voiceCommandBtn.addEventListener('click', sendVoiceCommand);
-
-        function addMessage(text, sender) {
-            const messageElement = document.createElement('div');
-            messageElement.classList.add('message', sender);
-            messageElement.textContent = text;
-            messagesDiv.appendChild(messageElement);
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
-        }
-
-        function processFetchResponse(response) {
-            if (response.status === 401) {
-                return response.json().then(data => {
-                    if (data.redirect) {
-                        alert(data.response + " Redirecting to login.");
-                        window.location.href = data.redirect;
-                    }
-                });
-            }
-            if (!response.ok) {
-                return response.json().then(errData => {
-                    throw new Error(errData.response || `HTTP error! Status: ${response.status}`);
-                }).catch(() => {
-                    throw new Error(`HTTP error! Status: ${response.status}`);
-                });
-            }
-            return response.json();
-        }
-
-        function sendCommand() {
-            const command = commandInput.value.trim();
-            if (command) {
-                addMessage(command, 'user');
-                commandInput.value = '';
-
-                fetch('/process', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: `command=${encodeURIComponent(command)}`
-                })
-                .then(processFetchResponse)
-                .then(data => {
-                    addMessage(data.response, 'assistant');
-                })
-                .catch(err => {
-                    console.error('Error processing text command:', err);
-                    addMessage(`An error occurred: ${err.message}.`, 'assistant');
-                });
-            }
-        }
-
-        function sendVoiceCommand() {
-            voiceCommandBtn.disabled = true;
-            sendCommandBtn.disabled = true;
-            voiceCommandBtn.textContent = '🎙️ Listening...';
-            addMessage("Listening for your voice command...", 'assistant');
-
-            fetch('/listen', { method: 'POST' })
-            .then(processFetchResponse)
-            .then(data => {
-                if (data.text) {
-                    addMessage(`(Voice) "${data.text}"`, 'user');
-
-                    fetch('/process', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: `command=${encodeURIComponent(data.text)}`
-                    })
-                    .then(processFetchResponse)
-                    .then(cmdData => {
-                        addMessage(cmdData.response, 'assistant');
-                    })
-                    .catch(err => {
-                        addMessage(`Error processing voice command: ${err.message}`, 'assistant');
-                    });
-                } else {
-                    addMessage("Voice input failed (no query recognized).", 'user');
-                }
-            })
-            .catch(err => {
-                addMessage(`An error occurred during voice input: ${err.message}.`, 'assistant');
-            })
-            .finally(() => {
-                voiceCommandBtn.disabled = false;
-                sendCommandBtn.disabled = false;
-                voiceCommandBtn.textContent = '🎤 Voice Command';
-            });
+        const data = await parseJsonResponse(response);
+        if (data && data.response) {
+            addMessage(data.response, "assistant");
         }
     }
 
+    async function sendCommand(overrideText) {
+        const command = (typeof overrideText === "string" ? overrideText : commandInput.value).trim();
+        if (!command) {
+            return;
+        }
+
+        addMessage(command, "user");
+        if (typeof overrideText !== "string") {
+            commandInput.value = "";
+        }
+
+        sendCommandBtn.disabled = true;
+        try {
+            await postCommand(command);
+        } catch (err) {
+            console.error("Error processing command:", err);
+            addMessage(`An error occurred: ${err.message}`, "assistant");
+        } finally {
+            sendCommandBtn.disabled = false;
+            commandInput.focus();
+        }
+    }
+
+    async function sendVoiceCommand() {
+        if (!voiceCommandBtn) {
+            return;
+        }
+
+        voiceCommandBtn.disabled = true;
+        sendCommandBtn.disabled = true;
+        voiceCommandBtn.textContent = "🎙️ Listening...";
+        addMessage("Listening for your voice command...", "assistant");
+
+        try {
+            const headers = {};
+            if (csrfToken) {
+                headers["X-CSRFToken"] = csrfToken;
+            }
+
+            const response = await fetch("/listen", { method: "POST", headers });
+            const data = await parseJsonResponse(response);
+            if (!data) {
+                return;
+            }
+
+            if (data.text) {
+                const engineLabel = data.engine && data.engine !== "google" ? ` (${data.engine})` : "";
+                addMessage(`(Voice${engineLabel}) "${data.text}"`, "user");
+                await postCommand(data.text);
+            } else {
+                addMessage("I couldn't recognize any speech. Please try again.", "assistant");
+            }
+        } catch (err) {
+            addMessage(`Voice input failed: ${err.message}`, "assistant");
+        } finally {
+            voiceCommandBtn.disabled = false;
+            sendCommandBtn.disabled = false;
+            voiceCommandBtn.textContent = "🎤 Voice";
+        }
+    }
+
+    async function clearHistory() {
+        if (!clearHistoryBtn) {
+            return;
+        }
+
+        clearHistoryBtn.disabled = true;
+        try {
+            const headers = {};
+            if (csrfToken) {
+                headers["X-CSRFToken"] = csrfToken;
+            }
+
+            const response = await fetch("/history/clear", { method: "POST", headers });
+            const data = await parseJsonResponse(response);
+            if (!data) {
+                return;
+            }
+
+            messagesDiv.innerHTML = "";
+            addMessage("Chat history cleared. How can I help you?", "assistant");
+        } catch (err) {
+            addMessage(`Could not clear history: ${err.message}`, "assistant");
+        } finally {
+            clearHistoryBtn.disabled = false;
+        }
+    }
+
+    sendCommandBtn.addEventListener("click", () => sendCommand());
+
+    commandInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            sendCommand();
+        }
+    });
+
+    if (voiceCommandBtn) {
+        voiceCommandBtn.addEventListener("click", sendVoiceCommand);
+    }
+
+    if (clearHistoryBtn) {
+        clearHistoryBtn.addEventListener("click", clearHistory);
+    }
+
+    document.querySelectorAll(".chip[data-command]").forEach((chip) => {
+        chip.addEventListener("click", () => {
+            sendCommand(chip.getAttribute("data-command") || "");
+        });
+    });
 });

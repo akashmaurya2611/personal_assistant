@@ -1,0 +1,7 @@
+# Optional server-side voice input/output dependencies.
+# On Linux, install system libs first: sudo apt-get install portaudio19-dev espeak-ng
+SpeechRecognition
+sounddevice
+numpy
+pyttsx3
+pocketsphinx
