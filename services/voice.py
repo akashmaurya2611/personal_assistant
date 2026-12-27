@@ -1,8 +1,8 @@
 import logging
 import queue
 import threading
-from typing import Optional, Tuple
 
+# Optional voice packages so the web app still runs on headless machines.
 try:
     import numpy as np
 except ImportError:
@@ -11,7 +11,6 @@ except ImportError:
 try:
     import sounddevice as sd
 except Exception:
-    # sounddevice may raise OSError when PortAudio is missing on headless systems
     sd = None
 
 try:
@@ -24,57 +23,18 @@ try:
 except ImportError:
     pyttsx3 = None
 
-
-class _TTSWorker:
-    """Serializes pyttsx3 calls on a single background thread so HTTP requests don't block."""
-
-    def __init__(self) -> None:
-        self._queue: "queue.Queue[Tuple[str, int]]" = queue.Queue()
-        self._thread: Optional[threading.Thread] = None
-        self._lock = threading.Lock()
-
-    def enqueue(self, text: str, rate: int = 145) -> bool:
-        if pyttsx3 is None or not text:
-            return False
-        self._ensure_started()
-        self._queue.put((text, rate))
-        return True
-
-    def _ensure_started(self) -> None:
-        with self._lock:
-            if self._thread is None or not self._thread.is_alive():
-                self._thread = threading.Thread(
-                    target=self._run,
-                    name="tts-worker",
-                    daemon=True,
-                )
-                self._thread.start()
-
-    def _run(self) -> None:
-        while True:
-            text, rate = self._queue.get()
-            try:
-                _speak_sync(text, rate=rate)
-            except Exception as exc:
-                logging.error("TTS background error: %s", exc)
-            finally:
-                self._queue.task_done()
+_tts_queue: "queue.Queue[tuple[str, int]]" = queue.Queue()
+_tts_thread: threading.Thread | None = None
+_tts_lock = threading.Lock()
 
 
-_tts_worker = _TTSWorker()
-
-
-def _speak_sync(text: str, rate: int = 145) -> None:
-    if pyttsx3 is None:
-        return
+def _speak_now(text: str, rate: int) -> None:
     engine = pyttsx3.init()
     try:
         engine.setProperty("rate", rate)
         voices = engine.getProperty("voices") or []
-        if len(voices) > 1:
-            engine.setProperty("voice", voices[1].id)
-        elif voices:
-            engine.setProperty("voice", voices[0].id)
+        if voices:
+            engine.setProperty("voice", voices[1 if len(voices) > 1 else 0].id)
         engine.say(text)
         engine.runAndWait()
     finally:
@@ -84,77 +44,58 @@ def _speak_sync(text: str, rate: int = 145) -> None:
             pass
 
 
+def _tts_loop() -> None:
+    while True:
+        text, rate = _tts_queue.get()
+        try:
+            _speak_now(text, rate)
+        except Exception as exc:
+            logging.error("TTS error: %s", exc)
+        finally:
+            _tts_queue.task_done()
+
+
 def speak_async(text: str, rate: int = 145, enabled: bool = True) -> bool:
-    """Queue text for non-blocking speech synthesis."""
-    if not enabled or not text:
+    """Queue text to be spoken in a background thread."""
+    global _tts_thread
+    if not enabled or not text or pyttsx3 is None:
         return False
-    return _tts_worker.enqueue(text, rate=rate)
+    with _tts_lock:
+        if _tts_thread is None or not _tts_thread.is_alive():
+            _tts_thread = threading.Thread(target=_tts_loop, name="tts-worker", daemon=True)
+            _tts_thread.start()
+    _tts_queue.put((text, rate))
+    return True
 
 
-def is_stt_available() -> bool:
-    return sd is not None and np is not None and sr is not None
+def listen_and_transcribe(duration: int = 5, sample_rate: int = 44100) -> tuple[str, str, str | None]:
+    """Record audio and transcribe via Google STT, falling back to offline PocketSphinx."""
+    if sd is None or np is None or sr is None:
+        return "", "none", "Voice dependencies are not installed."
 
-
-def record_audio(duration: int = 5, sample_rate: int = 44100):
-    """Record mono audio from the default microphone."""
-    if sd is None:
-        logging.warning("Microphone recording unavailable: sounddevice/PortAudio not installed.")
-        return None
-    logging.info("Recording audio for %ss...", duration)
     try:
         recording = sd.rec(int(duration * sample_rate), samplerate=sample_rate, channels=1)
         sd.wait()
-        return recording
-    except Exception as exc:
-        logging.error("Microphone error: %s", exc)
-        return None
-
-
-def listen_and_transcribe(
-    duration: int = 5,
-    sample_rate: int = 44100,
-) -> Tuple[str, str, Optional[str]]:
-    """
-    Record audio and transcribe it.
-    Tries Google Speech Recognition first, then falls back offline to PocketSphinx.
-    Returns (text, engine_used, error_message).
-    """
-    if not is_stt_available():
-        return (
-            "",
-            "none",
-            "Server-side voice dependencies (sounddevice, numpy, SpeechRecognition) are not installed.",
-        )
-
-    recording = record_audio(duration=duration, sample_rate=sample_rate)
-    if recording is None:
-        return "", "none", "Unable to access microphone on the server."
-
-    try:
         audio_bytes = np.int16(np.clip(recording, -1.0, 1.0) * 32767).flatten().tobytes()
         recognizer = sr.Recognizer()
         audio = sr.AudioData(audio_bytes, sample_rate, 2)
     except Exception as exc:
-        logging.error("Audio processing failed: %s", exc)
-        return "", "none", "Failed to process recorded audio."
+        logging.error("Audio capture error: %s", exc)
+        return "", "none", "Unable to record audio on the server."
 
+    # Try online Google recognition first.
     try:
-        text = recognizer.recognize_google(audio)
-        logging.info("Google STT recognized: %s", text)
-        return text, "google", None
+        return recognizer.recognize_google(audio), "google", None
     except sr.UnknownValueError:
-        logging.info("Google STT could not understand audio.")
         return "", "google", None
     except sr.RequestError:
-        logging.warning("Google STT unavailable; falling back to offline PocketSphinx.")
+        logging.warning("Google STT unavailable; trying offline PocketSphinx.")
 
+    # Offline fallback.
     try:
-        text = recognizer.recognize_sphinx(audio)
-        logging.info("PocketSphinx STT recognized: %s", text)
-        return text, "sphinx", None
+        return recognizer.recognize_sphinx(audio), "sphinx", None
     except sr.UnknownValueError:
-        logging.info("PocketSphinx could not understand audio.")
         return "", "sphinx", None
     except Exception as exc:
-        logging.error("Offline STT failed: %s", exc)
-        return "", "none", "Speech recognition unavailable (online and offline)."
+        logging.error("Offline STT error: %s", exc)
+        return "", "none", "Speech recognition unavailable."

@@ -7,7 +7,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 db = SQLAlchemy()
 
 
-def utc_now() -> datetime:
+def _utc_now():
     return datetime.now(timezone.utc)
 
 
@@ -16,18 +16,8 @@ class User(db.Model):
     username = db.Column(db.String(150), unique=True, nullable=False)
     password_hash = db.Column(db.String(256), nullable=False)
 
-    chats = db.relationship(
-        "Chat",
-        backref="user",
-        lazy=True,
-        cascade="all, delete-orphan",
-    )
-    notes = db.relationship(
-        "Note",
-        backref="user",
-        lazy=True,
-        cascade="all, delete-orphan",
-    )
+    chats = db.relationship("Chat", backref="user", lazy=True, cascade="all, delete-orphan")
+    notes = db.relationship("Note", backref="user", lazy=True, cascade="all, delete-orphan")
 
     def set_password(self, password: str) -> None:
         self.password_hash = generate_password_hash(password)
@@ -41,27 +31,22 @@ class Chat(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
     role = db.Column(db.String(20), nullable=False, default="user")
     message = db.Column(db.Text, nullable=False)
-    timestamp = db.Column(db.DateTime(timezone=True), default=utc_now, index=True)
+    timestamp = db.Column(db.DateTime(timezone=True), default=_utc_now, index=True)
 
 
 class Note(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
     content = db.Column(db.Text, nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
+    created_at = db.Column(db.DateTime(timezone=True), default=_utc_now)
 
 
 def ensure_schema() -> None:
-    """Create missing tables and safely migrate legacy SQLite chat table."""
+    """Create tables and add chat.role if upgrading an older SQLite DB."""
     db.create_all()
-
-    inspector = inspect(db.engine)
-    if "chat" in inspector.get_table_names():
-        columns = {col["name"] for col in inspector.get_columns("chat")}
-        if "role" not in columns:
-            with db.engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "ALTER TABLE chat ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'"
-                    )
-                )
+    if "chat" not in inspect(db.engine).get_table_names():
+        return
+    columns = {col["name"] for col in inspect(db.engine).get_columns("chat")}
+    if "role" not in columns:
+        with db.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE chat ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'"))
